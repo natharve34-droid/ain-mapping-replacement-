@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Alarm Number Replacer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 15px;
+    background: #f5f5f0;
+    color: #1a1a18;
+    min-height: 100vh;
+    padding: 32px 16px;
+  }
+  .container { max-width: 860px; margin: 0 auto; }
+  header { margin-bottom: 28px; }
+  header h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  header p { font-size: 14px; color: #666; }
+  .card {
+    background: #fff;
+    border: 1px solid #e0dfd8;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; font-weight: 600; margin-bottom: 14px; color: #444; text-transform: uppercase; letter-spacing: .04em; font-size: 12px; }
+  .upload-row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .upload-box {
+    flex: 1; min-width: 220px;
+    border: 1.5px dashed #c0bfb8;
+    border-radius: 10px;
+    padding: 18px;
+    text-align: center;
+    cursor: pointer;
+    position: relative;
+    transition: border-color .2s, background .2s;
+  }
+  .upload-box:hover { border-color: #3b7dd8; background: #f0f5ff; }
+  .upload-box input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+  .upload-box .icon { font-size: 24px; margin-bottom: 6px; }
+  .upload-box .label { font-size: 13px; font-weight: 500; color: #555; }
+  .upload-box .fname { font-size: 12px; color: #2d8a4e; margin-top: 4px; }
+  .upload-box.loaded { border-color: #2d8a4e; background: #f0faf4; }
+  .run-row { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 9px 22px;
+    background: #1a1a18; color: #fff;
+    border: none; border-radius: 8px;
+    font-size: 14px; font-weight: 500;
+    cursor: pointer; transition: opacity .15s;
+  }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn:hover:not(:disabled) { opacity: .8; }
+  .btn.outline {
+    background: transparent; color: #1a1a18;
+    border: 1px solid #ccc; padding: 7px 16px; font-size: 13px;
+  }
+  .status { font-size: 13px; color: #666; }
+  .status.ok { color: #2d8a4e; }
+  .status.err { color: #c0392b; }
+  .preview-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px;
+  }
+  .preview-header span { font-size: 14px; font-weight: 500; }
+  .badge {
+    display: inline-block; padding: 2px 10px;
+    border-radius: 99px; font-size: 11px;
+    background: #e8f5ee; color: #2d8a4e; font-weight: 600;
+    margin-left: 8px;
+  }
+  textarea {
+    width: 100%; height: 260px;
+    border: 1px solid #e0dfd8; border-radius: 8px;
+    padding: 12px; font-family: 'Courier New', monospace;
+    font-size: 12px; line-height: 1.6;
+    background: #fafaf8; color: #1a1a18;
+    resize: vertical;
+  }
+  .changes-table { border: 1px solid #e0dfd8; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+  .changes-table h3 { font-size: 13px; font-weight: 600; padding: 10px 14px; background: #f5f5f0; border-bottom: 1px solid #e0dfd8; color: #555; }
+  .table-scroll { max-height: 200px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { padding: 7px 12px; text-align: left; background: #fafaf8; font-weight: 600; color: #666; border-bottom: 1px solid #e0dfd8; }
+  td { padding: 6px 12px; border-bottom: 1px solid #f0efe8; }
+  td.old { font-family: monospace; color: #c0392b; }
+  td.new { font-family: monospace; color: #2d8a4e; }
+  td.type { color: #555; }
+  td.tag { color: #888; font-size: 11px; }
+  tr:last-child td { border-bottom: none; }
+  #output-section { display: none; }
+  .help { background: #fffbf0; border: 1px solid #f0d070; border-radius: 10px; padding: 14px 16px; font-size: 13px; color: #665500; margin-bottom: 16px; }
+  .help strong { font-weight: 600; }
+  code { background: #f0efe8; padding: 1px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Alarm Number Replacer</h1>
+    <p>Automatically updates <code>"ALR_UDT_Array_DB".Alarm[xxx]</code> numbers in SCL/AWL files based on your alarm list Excel sheet.</p>
+  </header>
+
+  <div class="help">
+    <strong>How it works:</strong> The tool reads your alarm Excel sheet, groups alarms by tag name, and maps them in order:
+    1st = HH_Alarm &nbsp;|&nbsp; 2nd = H_Alarm &nbsp;|&nbsp; 3rd = L_Alarm &nbsp;|&nbsp; 4th = LL_Alarm &nbsp;|&nbsp; 5th = BUS_Fail_Alarm.
+    It also detects keywords like "High High", "Failure" etc. in descriptions as a fallback.
+  </div>
+
+  <div class="card">
+    <h2>Step 1 — Upload files</h2>
+    <div class="upload-row">
+      <div class="upload-box" id="box-scl">
+        <input type="file" id="inp-scl" accept=".txt,.scl,.awl,.db,.exp,.src,text/*">
+        <div class="icon">📄</div>
+        <div class="label">SCL / AWL text file</div>
+        <div class="fname" id="scl-name">Click or drag to upload</div>
+      </div>
+      <div class="upload-box" id="box-xl">
+        <input type="file" id="inp-xl" accept=".xlsx,.xls,.csv">
+        <div class="icon">📊</div>
+        <div class="label">Alarm list (Excel / CSV)</div>
+        <div class="fname" id="xl-name">Click or drag to upload</div>
+      </div>
+    </div>
+    <div class="run-row">
+      <button class="btn" id="run-btn" disabled onclick="runReplace()">▶ Run replacement</button>
+      <span class="status" id="run-status">Upload both files to continue</span>
+    </div>
+  </div>
+
+  <div id="output-section">
+    <div class="card">
+      <div class="preview-header">
+        <span>Output file <span class="badge" id="change-badge">0 changes</span></span>
+        <button class="btn outline" onclick="downloadResult()">⬇ Download updated file</button>
+      </div>
+      <textarea id="out-text" readonly></textarea>
+    </div>
+
+    <div class="changes-table">
+      <h3>Changes made</h3>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Old value</th>
+              <th>New value</th>
+              <th>Alarm type</th>
+              <th>Tag name</th>
+            </tr>
+          </thead>
+          <tbody id="change-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let sclText = null, sclFileName = '';
+let alarmMap = {};
+let resultText = '';
+
+// ── File upload handlers ─────────────────────────────────────────────────────
+
+document.getElementById('inp-scl').onchange = function (e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  sclFileName = f.name;
+  document.getElementById('scl-name').textContent = f.name;
+  document.getElementById('box-scl').classList.add('loaded');
+  const r = new FileReader();
+  r.onload = ev => { sclText = ev.target.result; checkReady(); };
+  r.readAsText(f);
+};
+
+document.getElementById('inp-xl').onchange = function (e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  document.getElementById('xl-name').textContent = f.name;
+  document.getElementById('box-xl').classList.add('loaded');
+  const r = new FileReader();
+  r.onload = ev => {
+    try {
+      const wb = XLSX.read(ev.target.result, { type: 'binary' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      parseAlarmRows(rows);
+      checkReady();
+    } catch (ex) {
+      setStatus('Error reading Excel: ' + ex.message, 'err');
+    }
+  };
+  r.readAsBinaryString(f);
+};
+
+// ── Parse alarm Excel ────────────────────────────────────────────────────────
+// Expected columns (0-indexed):
+//   0 = alarm number   1 = tag_id   2 = tag_name   3 = (spare)   4 = description
+
+function parseAlarmRows(rows) {
+  alarmMap = {};
+  const groups = {};
+
+  for (const row of rows) {
+    const num = parseInt(row[0]);
+    if (isNaN(num)) continue;
+    const tagName = (row[2] || '').toString().trim();
+    const desc = (row[4] || '').toString();
+    if (!tagName) continue;
+    if (!groups[tagName]) groups[tagName] = [];
+    groups[tagName].push({ num, desc });
+  }
+
+  for (const [tag, items] of Object.entries(groups)) {
+    const entry = {};
+
+    // Keyword-based detection (primary)
+    for (const it of items) {
+      const d = it.desc.toLowerCase();
+      if (!entry.HH && /high.?high|hh\b/.test(d)) { entry.HH = it.num; continue; }
+      if (!entry.LL && /low.?low|ll\b/.test(d))   { entry.LL = it.num; continue; }
+      if (!entry.H  && /\bhigh\b/.test(d))         { entry.H  = it.num; continue; }
+      if (!entry.L  && /\blow\b/.test(d))          { entry.L  = it.num; continue; }
+      if (!entry.BUS && /bus|fail|fault/.test(d))  { entry.BUS = it.num; continue; }
+    }
+
+    // Positional fallback (if keywords didn't catch everything)
+    const nums = items.map(i => i.num);
+    if (entry.HH === undefined && nums[0] !== undefined) entry.HH  = nums[0];
+    if (entry.H  === undefined && nums[1] !== undefined) entry.H   = nums[1];
+    if (entry.L  === undefined && nums[2] !== undefined) entry.L   = nums[2];
+    if (entry.LL === undefined && nums[3] !== undefined) entry.LL  = nums[3];
+    if (entry.BUS=== undefined && nums[4] !== undefined) entry.BUS = nums[4];
+
+    alarmMap[tag.toLowerCase()] = entry;
+  }
+}
+
+// ── Main replacement logic ───────────────────────────────────────────────────
+
+function runReplace() {
+  if (!sclText) return;
+
+  const lines = sclText.split('\n');
+  const changes = [];
+  const output = [];
+  let currentTitle = null;
+
+  const ALR_RE = /("ALR_UDT_Array_DB"\.Alarm\[)(\d+)(\])/;
+  const PARAM_RE = /(HH_Alarm|H_Alarm|LL_Alarm|L_Alarm|BUS_Fail_Alarm)\s*:=/i;
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+
+    // Detect current tag from TITLE = ... line
+    const titleMatch = line.match(/TITLE\s*=\s*(.*)/i);
+    if (titleMatch) {
+      currentTitle = titleMatch[1].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    }
+
+    // Detect current tag from CALL #"Tag Name" line
+    const callMatch = line.match(/CALL\s+#?"?([^"(\r\n]+)"?\s*/i);
+    if (callMatch && !titleMatch) {
+      const cn = callMatch[1].trim().replace(/^["']|["']$/g, '').toLowerCase();
+      if (alarmMap[cn]) currentTitle = cn;
+    }
+
+    // Replace alarm numbers
+    const alrMatch = line.match(ALR_RE);
+    if (alrMatch && currentTitle) {
+      const map = alarmMap[currentTitle];
+      if (map) {
+        const paramMatch = line.match(PARAM_RE);
+        let newNum = null;
+        let alarmType = '';
+        if (paramMatch) {
+          const p = paramMatch[1].toLowerCase();
+          if (p === 'hh_alarm')       { newNum = map.HH;  alarmType = 'HH_Alarm'; }
+          else if (p === 'h_alarm')   { newNum = map.H;   alarmType = 'H_Alarm'; }
+          else if (p === 'l_alarm')   { newNum = map.L;   alarmType = 'L_Alarm'; }
+          else if (p === 'll_alarm')  { newNum = map.LL;  alarmType = 'LL_Alarm'; }
+          else if (p === 'bus_fail_alarm') { newNum = map.BUS; alarmType = 'BUS_Fail_Alarm'; }
+        }
+        if (newNum !== null && newNum !== undefined) {
+          const oldNum = parseInt(alrMatch[2]);
+          if (oldNum !== newNum) {
+            changes.push({
+              old: 'Alarm[' + oldNum + ']',
+              newVal: 'Alarm[' + newNum + ']',
+              type: alarmType,
+              tag: currentTitle
+            });
+            line = line.replace(ALR_RE, alrMatch[1] + newNum + alrMatch[3]);
+          }
+        }
+      }
+    }
+
+    output.push(line);
+  }
+
+  resultText = output.join('\n');
+  renderOutput(changes);
+}
+
+function renderOutput(changes) {
+  document.getElementById('out-text').value = resultText;
+  document.getElementById('change-badge').textContent =
+    changes.length + ' change' + (changes.length !== 1 ? 's' : '');
+
+  const tbody = document.getElementById('change-tbody');
+  tbody.innerHTML = '';
+
+  if (changes.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" style="padding:14px;color:#888">No changes made — verify that tag names in the file match the alarm list exactly.</td></tr>';
+  } else {
+    for (const c of changes) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td class="old">${c.old}</td><td class="new">${c.newVal}</td><td class="type">${c.type}</td><td class="tag">${c.tag}</td>`;
+      tbody.appendChild(tr);
+    }
+  }
+
+  document.getElementById('output-section').style.display = 'block';
+  setStatus('✓ Done — ' + changes.length + ' replacement' + (changes.length !== 1 ? 's' : '') + ' made', 'ok');
+  document.getElementById('output-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function downloadResult() {
+  const blob = new Blob([resultText], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const base = sclFileName.replace(/(\.[^.]+)$/, '');
+  const ext = (sclFileName.match(/\.[^.]+$/) || ['.txt'])[0];
+  a.download = base + '_updated' + ext;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function checkReady() {
+  const ready = sclText !== null && Object.keys(alarmMap).length > 0;
+  document.getElementById('run-btn').disabled = !ready;
+  if (ready) setStatus('Ready — click Run to process', '');
+}
+
+function setStatus(msg, cls) {
+  const el = document.getElementById('run-status');
+  el.textContent = msg;
+  el.className = 'status' + (cls ? ' ' + cls : '');
+}
+</script>
+</body>
+</html>
